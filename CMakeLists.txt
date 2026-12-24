@@ -20,27 +20,44 @@ if(CORTEXACTUATE_TARGET STREQUAL "STM32F407")
     # STM32F407 ARM CORTEX-M4 FIRMWARE BUILD
     # ===========================================================================
 
-    # Startup and system init
-    add_library(startup OBJECT
+    enable_language(C ASM)
+    include(FetchContent)
+    # -DFETCHCONTENT_SOURCE_DIR_FREERTOS_KERNEL=<path> uses a local copy.
+    FetchContent_Declare(freertos_kernel
+        GIT_REPOSITORY https://github.com/FreeRTOS/FreeRTOS-Kernel.git
+        GIT_TAG V11.3.3
+        GIT_SHALLOW ON
+        SOURCE_SUBDIR unused  # only the sources, not the kernel's own CMake build
+    )
+    FetchContent_MakeAvailable(freertos_kernel)
+    set(FREERTOS_PORT ${freertos_kernel_SOURCE_DIR}/portable/GCC/ARM_CM4F)
+
+    add_library(freertos OBJECT
+        ${freertos_kernel_SOURCE_DIR}/tasks.c
+        ${freertos_kernel_SOURCE_DIR}/queue.c
+        ${freertos_kernel_SOURCE_DIR}/list.c
+        ${FREERTOS_PORT}/port.c
+    )
+    target_include_directories(freertos SYSTEM PUBLIC
+        ${freertos_kernel_SOURCE_DIR}/include ${FREERTOS_PORT})
+    target_include_directories(freertos PUBLIC src/target)
+    target_compile_options(freertos PRIVATE -Os -ffunction-sections -fdata-sections)
+
+    add_executable(cortexactuate.elf
         src/startup/startup_stm32f4.c
         src/startup/system_init.cpp
-        src/startup/main_stub.cpp
+        src/target/drivers.cpp
+        src/target/main.cpp
     )
-    target_compile_options(startup PRIVATE -Wall -Wextra -Werror -Os)
-
-    # Firmware executable
-    add_executable(cortexactuate.elf)
-
-    target_sources(cortexactuate.elf PRIVATE
-        $<TARGET_OBJECTS:startup>
-    )
+    target_link_libraries(cortexactuate.elf PRIVATE freertos)
 
     target_compile_options(cortexactuate.elf PRIVATE
-        -Wall -Wextra -Werror -Os
+        -Wall -Wextra -Werror -Os -g
         -ffunction-sections -fdata-sections
     )
 
     target_link_options(cortexactuate.elf PRIVATE
+        --specs=nano.specs -nostartfiles
         -Wl,--gc-sections
         -Wl,-Map=cortexactuate.map
         -T${CMAKE_SOURCE_DIR}/src/startup/stm32f407.ld
@@ -70,10 +87,6 @@ else()
     )
     FetchContent_MakeAvailable(googletest)
 
-    # Placeholder for FreeRTOS — later steps will add real integration
-    add_library(freertos_stub INTERFACE)
-    target_include_directories(freertos_stub INTERFACE ${CMAKE_SOURCE_DIR}/include)
-
     # =========== TEST EXECUTABLE ===========
     add_executable(cortexactuate_test)
 
@@ -83,11 +96,11 @@ else()
         test/control_test.cpp
         test/telemetry_test.cpp
         test/replay_test.cpp
+        test/node_test.cpp
     )
 
     target_link_libraries(cortexactuate_test
         gtest gtest_main
-        freertos_stub
     )
 
     target_compile_options(cortexactuate_test PRIVATE -Wall -Wextra -Werror)
@@ -101,7 +114,18 @@ else()
         sil/main.cpp
     )
 
-    target_link_libraries(cortexactuate_sil freertos_stub)
     target_compile_options(cortexactuate_sil PRIVATE -Wall -Wextra -Werror)
+
+    # Each trace must end in this state with exactly these faults.
+    function(add_trace_test name state faults)
+        add_test(NAME sil_${name} COMMAND cortexactuate_sil
+            --trace ${CMAKE_SOURCE_DIR}/sil/traces/${name}.csv
+            --expect-state ${state} --expect-faults ${faults})
+    endfunction()
+    add_trace_test(nominal_drive 2 0x0)
+    add_trace_test(heartbeat_dropout 4 0x1)
+    add_trace_test(sensor_glitch 4 0x4)
+    add_trace_test(corrupt_crc 4 0x10)
+    add_trace_test(missing_command 4 0x20)
 
 endif()

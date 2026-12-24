@@ -7,6 +7,9 @@ extern uint32_t _estack;
 extern uint32_t _sdata, _edata, _ldata;
 extern uint32_t _sbss, _ebss;
 
+extern void (*__init_array_start[])(void);
+extern void (*__init_array_end[])(void);
+
 extern int main(void);
 extern void SystemInit(void);
 
@@ -124,10 +127,8 @@ void HardFault_Handler(void) { while(1); }
 void MemManage_Handler(void) { while(1); }
 void BusFault_Handler(void) { while(1); }
 void UsageFault_Handler(void) { while(1); }
-void SVC_Handler(void) {}
+/* FreeRTOS provides SVC, PendSV and SysTick (see FreeRTOSConfig.h). */
 void DebugMon_Handler(void) {}
-void PendSV_Handler(void) {}
-void SysTick_Handler(void) {}
 
 /* Vector Table (placed at start of FLASH) */
 __attribute__((section(".vector_table")))
@@ -253,6 +254,11 @@ void Reset_Handler(void) {
 
     /* Setup clock and system */
     SystemInit();
+
+    /* C++ static constructors */
+    for (void (**init)(void) = __init_array_start; init < __init_array_end; ++init) {
+        (*init)();
+    }
 
     /* Jump to main */
     main();

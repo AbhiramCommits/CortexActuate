@@ -1,67 +1,43 @@
-# Fault Codes Reference
+# Fault codes
 
-Every fault in CortexActuate maps to a bit in the `fault_bitmask` field of telemetry records.
+Byte 1 of the status frame (CAN ID 0x180) and `fault_bitmask` in the telemetry hold these bits. They stay set until a power cycle.
 
-## Fault Bitmask Bits
+| Bit | Name | Raised when | Latest detection |
+|---|---|---|---|
+| 0x01 | HEARTBEAT_TIMEOUT | no valid command for more than 100 ms | next loop (1 ms) |
+| 0x02 | SENSOR_OUT_OF_RANGE | feedback outside -100 to 100 | next loop |
+| 0x04 | SENSOR_RATE_EXCEEDED | feedback changes faster than 50 units/s | next loop |
+| 0x08 | REDUNDANT_DISAGREEMENT | reserved, never raised | - |
+| 0x10 | BAD_CRC | wrong checksum, or a frame too short to have one | when the frame is handled |
+| 0x20 | BAD_SEQUENCE | the command counter did not go up by one | when the frame is handled |
+| 0x40 | OUTPUT_SATURATED | output at 99% of its limit or more for 10 loops | tenth loop |
+| 0x80 | WATCHDOG_FAULT | more than 5 ms between two loops, or the watchdog reset the chip | next loop, or after the restart |
 
-| Bit | Code | Name | Condition | Deadline | State Transition |
-|-----|------|------|-----------|----------|------------------|
-| 0x01 | 1 | HEARTBEAT_TIMEOUT | No valid command CAN frame for >100ms | 100ms | ACTIVE→DEGRADED |
-| 0x02 | 2 | SENSOR_OUT_OF_RANGE | Feedback outside [-100, 100] range | 1 loop (~1ms) | ACTIVE→DEGRADED |
-| 0x04 | 4 | SENSOR_RATE_EXCEEDED | Feedback change rate >50 units/sec | 1 loop (~1ms) | ACTIVE→DEGRADED |
-| 0x08 | 8 | REDUNDANT_DISAGREEMENT | Secondary sensor disagrees with primary | (Reserved for future use) | ACTIVE→DEGRADED |
-| 0x10 | 16 | BAD_CRC | Command frame CRC check failed | 1 frame (~10ms) | ACTIVE→DEGRADED |
-| 0x20 | 32 | BAD_SEQUENCE | Command sequence counter discontinuous | 1 frame (~10ms) | ACTIVE→DEGRADED |
-| 0x40 | 64 | OUTPUT_SATURATED | Output at limit for ≥10 consecutive loops | ~10ms | ACTIVE→DEGRADED |
-| 0x80 | 128 | WATCHDOG_FAULT | Loop did not complete within timeout | 1 loop (~1ms) | ACTIVE→SAFE_STATE |
+## Reaction
 
-## State Transitions
+1. Any fault in ACTIVE moves the node to DEGRADED. Commands are ignored from then on.
+2. The output ramps linearly to zero over 100 ms.
+3. The node enters SAFE_STATE and holds zero output until a power cycle.
 
-```
-INIT
-  ↓ (test complete)
-SELF_TEST
-  ↓ (initialization OK)
-ACTIVE
-  ↓ (any fault raised)
-DEGRADED
-  ↓ (watchdog or cumulative faults)
-SAFE_STATE (latched, requires power cycle)
-```
+After a watchdog reset the node starts in SAFE_STATE directly.
 
-Once in SAFE_STATE:
-- Output ramps to zero over 100ms
-- CAN status frames show FAULTED
-- Watchdog remains armed (forces reboot if loop hangs)
-- Cannot transition back to ACTIVE without power cycle
+## Command frame (CAN ID 0x100)
 
-## Fault Reaction Examples
+| Byte | Content |
+|---|---|
+| 0 | 0x64 |
+| 1 | reserved |
+| 2 | setpoint x 2 |
+| 3 | counter, one higher in each command, wraps at 255 |
+| 4 | CRC-8 of bytes 0 to 3 (polynomial 0x07, initial value 0xFF) |
 
-### Heartbeat Timeout
-1. Command frame received at t=1000ms, heartbeat timer reset
-2. No command frame until t=1200ms
-3. At t=1100ms, check finds 100ms silence, raises HEARTBEAT_TIMEOUT
-4. State becomes DEGRADED
-5. Output ramps to zero
-6. CAN status frames report fault
+## Status frame (CAN ID 0x180, every 10 ms)
 
-### Bad CRC
-1. Frame arrives with incorrect CRC value
-2. CRC check in SafetyMonitor fails
-3. Frame is rejected, BAD_SEQUENCE check is skipped for this frame
-4. State becomes DEGRADED immediately
-5. Next valid frame (if CRC correct) may be processed
-
-### Output Saturation
-1. PID output at ±50 units (max limit) for 10 consecutive loops
-2. Saturation counter increments to 10
-3. OUTPUT_SATURATED fault is raised
-4. State becomes DEGRADED (does not force SAFE_STATE)
-5. Can be cleared by reducing setpoint
-
-## Safety Properties
-
-- **Fail-safe**: All faults lead to zero output (safe state)
-- **Latched**: SAFE_STATE cannot be cleared except by power cycle (Watchdog reset)
-- **Independent**: Each fault has own deadline and checker
-- **Deterministic**: Same input sequence produces same fault timeline (SIL verified)
+| Byte | Content |
+|---|---|
+| 0 | state: 1 SELF_TEST, 2 ACTIVE, 3 DEGRADED, 4 SAFE_STATE |
+| 1 | fault bits |
+| 2 | setpoint x 2 |
+| 3 | counter |
+| 4-5 | feedback x 256, signed, high byte first |
+| 6-7 | output x 256, signed, high byte first |

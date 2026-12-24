@@ -1,0 +1,229 @@
+{
+  "environment": "Renode 1.17.1, STM32F407 model at 168 million instructions per second. Not a real board.",
+  "size_bytes": {
+    "flash": 10300,
+    "ram": 4288
+  },
+  "traces": {
+    "corrupt_crc": {
+      "status_frames_compared": 2000,
+      "frames_with_another_state_or_fault": 1,
+      "largest_difference": {
+        "setpoint": 0.0,
+        "feedback": 0.004,
+        "output": 0.102
+      },
+      "sil_changes": [
+        [
+          0,
+          "ACTIVE",
+          "0x00"
+        ],
+        [
+          10000,
+          "DEGRADED",
+          "0x10"
+        ],
+        [
+          10100,
+          "SAFE_STATE",
+          "0x10"
+        ]
+      ],
+      "target_changes": [
+        [
+          1,
+          "ACTIVE",
+          "0x00"
+        ],
+        [
+          10001,
+          "DEGRADED",
+          "0x10"
+        ],
+        [
+          10111,
+          "SAFE_STATE",
+          "0x10"
+        ]
+      ],
+      "can_frames_dropped": 0
+    },
+    "heartbeat_dropout": {
+      "status_frames_compared": 1700,
+      "frames_with_another_state_or_fault": 0,
+      "largest_difference": {
+        "setpoint": 0.0,
+        "feedback": 0.004,
+        "output": 0.102
+      },
+      "sil_changes": [
+        [
+          0,
+          "ACTIVE",
+          "0x00"
+        ],
+        [
+          15100,
+          "DEGRADED",
+          "0x01"
+        ],
+        [
+          15200,
+          "SAFE_STATE",
+          "0x01"
+        ]
+      ],
+      "target_changes": [
+        [
+          1,
+          "ACTIVE",
+          "0x00"
+        ],
+        [
+          15101,
+          "DEGRADED",
+          "0x01"
+        ],
+        [
+          15201,
+          "SAFE_STATE",
+          "0x01"
+        ]
+      ],
+      "can_frames_dropped": 0
+    },
+    "missing_command": {
+      "status_frames_compared": 2000,
+      "frames_with_another_state_or_fault": 1,
+      "largest_difference": {
+        "setpoint": 0.0,
+        "feedback": 0.004,
+        "output": 0.102
+      },
+      "sil_changes": [
+        [
+          0,
+          "ACTIVE",
+          "0x00"
+        ],
+        [
+          10010,
+          "DEGRADED",
+          "0x20"
+        ],
+        [
+          10110,
+          "SAFE_STATE",
+          "0x20"
+        ]
+      ],
+      "target_changes": [
+        [
+          1,
+          "ACTIVE",
+          "0x00"
+        ],
+        [
+          10011,
+          "DEGRADED",
+          "0x20"
+        ],
+        [
+          10121,
+          "SAFE_STATE",
+          "0x20"
+        ]
+      ],
+      "can_frames_dropped": 0
+    },
+    "nominal_drive": {
+      "status_frames_compared": 3000,
+      "frames_with_another_state_or_fault": 0,
+      "largest_difference": {
+        "setpoint": 0.0,
+        "feedback": 0.004,
+        "output": 0.102
+      },
+      "sil_changes": [
+        [
+          0,
+          "ACTIVE",
+          "0x00"
+        ]
+      ],
+      "target_changes": [
+        [
+          1,
+          "ACTIVE",
+          "0x00"
+        ]
+      ],
+      "can_frames_dropped": 0
+    },
+    "sensor_glitch": {
+      "status_frames_compared": 2000,
+      "frames_with_another_state_or_fault": 0,
+      "largest_difference": {
+        "setpoint": 0.0,
+        "feedback": 0.004,
+        "output": 0.102
+      },
+      "sil_changes": [
+        [
+          0,
+          "ACTIVE",
+          "0x00"
+        ],
+        [
+          10010,
+          "DEGRADED",
+          "0x04"
+        ],
+        [
+          10110,
+          "SAFE_STATE",
+          "0x04"
+        ]
+      ],
+      "target_changes": [
+        [
+          1,
+          "ACTIVE",
+          "0x00"
+        ],
+        [
+          10011,
+          "DEGRADED",
+          "0x04"
+        ],
+        [
+          10111,
+          "SAFE_STATE",
+          "0x04"
+        ]
+      ],
+      "can_frames_dropped": 0
+    }
+  },
+  "watchdog": {
+    "cpu_stopped_at_ms": 2000,
+    "state_before": "ACTIVE",
+    "restarted_by_watchdog": true,
+    "first_status_after_ms": 2018,
+    "states_after": [
+      "SAFE_STATE"
+    ],
+    "largest_output_after": 0.0
+  },
+  "loop_timing_emulated_us": {
+    "loops": 108000,
+    "period_min": 998.62,
+    "period_max": 1001.25,
+    "busy_max": 7.38
+  },
+  "stack_bytes_never_used": {
+    "control": 1148,
+    "report": 864
+  }
+}

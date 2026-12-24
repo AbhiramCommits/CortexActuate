@@ -36,7 +36,7 @@ struct RCC {
   // RCC_CFGR bitfield constants
   static constexpr uint32_t CFGR_SW_HSE = 0x1u;
   static constexpr uint32_t CFGR_SW_PLL = 0x2u;
-  static constexpr uint32_t CFGR_SWS_MASK = 0x3u;
+  static constexpr uint32_t CFGR_SWS_MASK = (0x3u << 2);
   static constexpr uint32_t CFGR_SWS_PLL = (0x2u << 2);
   static constexpr uint32_t CFGR_HPRE_DIV1 = 0x0u;
   static constexpr uint32_t CFGR_PPRE1_DIV4 =
@@ -48,6 +48,7 @@ struct RCC {
   static constexpr uint32_t AHB1ENR_GPIOA_EN = (1u << 0);
   static constexpr uint32_t AHB1ENR_GPIOB_EN = (1u << 1);
   static constexpr uint32_t AHB1ENR_GPIOC_EN = (1u << 2);
+  static constexpr uint32_t AHB1ENR_GPIOD_EN = (1u << 3);
 
   // RCC_APB1ENR — APB1 peripheral clock enable
   static constexpr uint32_t APB1ENR_TIM2_EN = (1u << 0);
@@ -57,6 +58,10 @@ struct RCC {
   // RCC_APB2ENR — APB2 peripheral clock enable
   static constexpr uint32_t APB2ENR_USART1_EN = (1u << 4);
   static constexpr uint32_t APB2ENR_SPI1_EN = (1u << 12);
+
+  // RCC_CSR — reset cause
+  static constexpr uint32_t CSR_RMVF = (1u << 24);
+  static constexpr uint32_t CSR_IWDGRSTF = (1u << 29);
 
   // RCC_BDCR — Backup domain control
   static constexpr uint32_t BDCR_LSEON = (1u << 0);
@@ -70,6 +75,7 @@ struct GPIO {
   static constexpr uintptr_t GPIOA_BASE = 0x40020000;
   static constexpr uintptr_t GPIOB_BASE = 0x40020400;
   static constexpr uintptr_t GPIOC_BASE = 0x40020800;
+  static constexpr uintptr_t GPIOD_BASE = 0x40020C00;
 };
 
 // ============================================================================
@@ -131,11 +137,10 @@ struct CAN {
   static constexpr uint32_t MSR_INAK = (1u << 0);
   static constexpr uint32_t MSR_SLAK = (1u << 1);
 
-  // CAN_BTR — Bit Timing Register (500 kbps @ APB1 42MHz)
-  // BRP=20, TS1=13, TS2=2 => tq = 1/(42MHz/(BRP+1)) = 1/(42MHz/21) = 0.5µs
-  // tbit = (1+TS1+TS2)*tq = 16*0.5µs = 8µs => 1/8µs = 125 kHz (recalc: wrong —
-  // use 84MHz APB1 div by prescaler) Actually: for 500 kbps with 42 MHz APB1:
-  // BRP=16, TS1=13, TS2=2
+  // CAN_BTR — Bit Timing Register. The fields hold the value minus one.
+  // 500 kbit/s from APB1 = 42 MHz: 42 MHz / 6 = 7 MHz time quanta, and
+  // 1 + 11 + 2 = 14 quanta per bit (sample point at 86%).
+  static constexpr uint32_t BTR_500K = (5u << 0) | (10u << 16) | (1u << 20);
   static constexpr uint32_t BTR_BRP_SHIFT = 0;
   static constexpr uint32_t BTR_TS1_SHIFT = 16;
   static constexpr uint32_t BTR_TS2_SHIFT = 20;
@@ -175,13 +180,13 @@ struct IWDG {
   static constexpr uint32_t KR_START = 0xCCCC;
 
   // IWDG_PR — Prescaler register
-  static constexpr uint32_t PR_DIV4 = 0x1u;
-  static constexpr uint32_t PR_DIV8 = 0x2u;
-  static constexpr uint32_t PR_DIV16 = 0x3u;
-  static constexpr uint32_t PR_DIV32 = 0x4u;
-  static constexpr uint32_t PR_DIV64 = 0x5u;
-  static constexpr uint32_t PR_DIV128 = 0x6u;
-  static constexpr uint32_t PR_DIV256 = 0x7u;
+  static constexpr uint32_t PR_DIV4 = 0x0u;
+  static constexpr uint32_t PR_DIV8 = 0x1u;
+  static constexpr uint32_t PR_DIV16 = 0x2u;
+  static constexpr uint32_t PR_DIV32 = 0x3u;
+  static constexpr uint32_t PR_DIV64 = 0x4u;
+  static constexpr uint32_t PR_DIV128 = 0x5u;
+  static constexpr uint32_t PR_DIV256 = 0x6u;
 };
 
 // ============================================================================

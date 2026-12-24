@@ -1,40 +1,25 @@
 /* Safety Monitor — independent fault checks */
 #pragma once
 
+#include "command_frame.hpp"
 #include "node_state_machine.hpp"
 #include <cmath>
 #include <cstdint>
 
 class SafetyMonitor {
 private:
-  static constexpr uint32_t HEARTBEAT_TIMEOUT_MS = 100;
+  static constexpr uint64_t HEARTBEAT_TIMEOUT_US = 100'000;
   static constexpr float SENSOR_RANGE_MIN = -100.0f;
   static constexpr float SENSOR_RANGE_MAX = 100.0f;
   static constexpr float MAX_RATE_OF_CHANGE = 50.0f; // units/second
   static constexpr uint32_t SATURATION_PERSIST_COUNT = 10;
-  static constexpr uint8_t VALID_CRC_SEED = 0xFF;
 
   uint64_t last_heartbeat_us_ = 0;
   float last_feedback_ = 0.0f;
   uint64_t last_feedback_time_us_ = 0;
   uint32_t saturation_count_ = 0;
   uint8_t last_sequence_ = 0;
-
-  // CRC-8 checksum
-  uint8_t crc8(const uint8_t *data, size_t len) const {
-    uint8_t crc = VALID_CRC_SEED;
-    for (size_t i = 0; i < len; ++i) {
-      crc ^= data[i];
-      for (int j = 0; j < 8; ++j) {
-        if (crc & 0x80) {
-          crc = (crc << 1) ^ 0x07;
-        } else {
-          crc <<= 1;
-        }
-      }
-    }
-    return crc;
-  }
+  bool have_sequence_ = false;
 
 public:
   void update_heartbeat(uint64_t now_us) { last_heartbeat_us_ = now_us; }
@@ -43,10 +28,8 @@ public:
     if (fsm.is_safe_state())
       return true; // Already faulted
 
-    uint64_t elapsed_us = now_us - last_heartbeat_us_;
-    uint32_t elapsed_ms = elapsed_us / 1000;
-
-    if (elapsed_ms > HEARTBEAT_TIMEOUT_MS) {
+    if (now_us > last_heartbeat_us_ &&
+        now_us - last_heartbeat_us_ > HEARTBEAT_TIMEOUT_US) {
       fsm.raise_fault(FaultCode::HEARTBEAT_TIMEOUT, now_us);
       return false;
     }
@@ -111,13 +94,15 @@ public:
     if (fsm.is_safe_state())
       return true;
 
-    // Simple: expect seq to be last_seq + 1 (with wrap)
+    // Each command counts one up (with wrap). The first one sets the start,
+    // since the sender may have been running for longer than this node.
     uint8_t expected = (last_sequence_ + 1) & 0xFF;
-    if (seq != expected) {
+    if (have_sequence_ && seq != expected) {
       fsm.raise_fault(FaultCode::BAD_SEQUENCE, now_us);
       return false;
     }
     last_sequence_ = seq;
+    have_sequence_ = true;
     return true;
   }
 
@@ -133,13 +118,6 @@ public:
       }
     } else {
       saturation_count_ = 0;
-    }
-  }
-
-  void check_watchdog_kick(bool kicked, uint64_t now_us,
-                           NodeStateMachine &fsm) {
-    if (!kicked && !fsm.is_safe_state()) {
-      fsm.raise_fault(FaultCode::WATCHDOG_FAULT, now_us);
     }
   }
 };
