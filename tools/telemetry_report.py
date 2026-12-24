@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Parse and analyze telemetry binary logs"""
+"""Summarise a SIL telemetry file: states and faults over time.
+
+SIL time is simulated, so the file says nothing about execution time."""
 
 import struct
 import sys
@@ -68,40 +70,6 @@ def analyze(records):
     print(f"Total records: {len(records)}")
     print(f"Time span: {records[0]['timestamp_us']/1e6:.2f}s to {records[-1]['timestamp_us']/1e6:.2f}s")
 
-    # Loop period statistics
-    periods = []
-    for i in range(1, len(records)):
-        period = records[i]['timestamp_us'] - records[i-1]['timestamp_us']
-        periods.append(period)
-
-    if periods:
-        periods.sort()
-        p50 = periods[len(periods)//2]
-        p99 = periods[int(len(periods)*0.99)]
-        p999 = periods[int(len(periods)*0.999)]
-        mean = sum(periods) / len(periods)
-
-        print(f"\nLoop Period (µs):")
-        print(f"  Mean: {mean:.1f}")
-        print(f"  Median (p50): {p50:.1f}")
-        print(f"  p99: {p99:.1f}")
-        print(f"  p99.9: {p999:.1f}")
-        print(f"  Min: {min(periods):.1f}, Max: {max(periods):.1f}")
-
-    # Jitter (deviation from nominal 1000 µs)
-    jitter = [abs(p - 1000) for p in periods]
-    if jitter:
-        print(f"\nLoop Jitter (µs, deviation from 1000 µs):")
-        print(f"  Max: {max(jitter):.1f}")
-        print(f"  p99: {sorted(jitter)[int(len(jitter)*0.99)]:.1f}")
-
-    # Execution time
-    exec_times = [r['execution_time_us'] for r in records if r['execution_time_us'] > 0]
-    if exec_times:
-        print(f"\nExecution Time (µs):")
-        print(f"  Mean: {sum(exec_times)/len(exec_times):.1f}")
-        print(f"  Max: {max(exec_times):.1f}")
-
     # State transitions
     state_counts = defaultdict(int)
     for r in records:
@@ -120,12 +88,6 @@ def analyze(records):
         for fault, count in sorted(faults_seen.items()):
             if fault != "NONE":
                 print(f"  {fault}: {count} records")
-
-    # Stack high-water mark
-    stack_hwm = [r['stack_hwm'] for r in records]
-    print(f"\nStack High-Water Mark (bytes free):")
-    print(f"  Min: {min(stack_hwm)}")
-    print(f"  Max: {max(stack_hwm)}")
 
     # First fault time
     for i, r in enumerate(records):

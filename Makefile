@@ -1,6 +1,6 @@
-.PHONY: all host arm test sil report check clean
+.PHONY: all host arm test sil emulate check clean format help
 
-all: host test report
+all: host test
 
 host:
 	mkdir -p build-host
@@ -14,19 +14,15 @@ test: host
 	cd build-host && ctest --output-on-failure
 
 sil: host
-	cd build-host && \
-	./cortexactuate_sil --trace ../sil/traces/nominal_drive.csv --telemetry /tmp/nominal.bin; \
-	./cortexactuate_sil --trace ../sil/traces/heartbeat_dropout.csv --telemetry /tmp/dropout.bin; \
-	./cortexactuate_sil --trace ../sil/traces/corrupt_crc.csv --telemetry /tmp/corrupt.bin; \
-	true
+	for t in sil/traces/*.csv; do build-host/cortexactuate_sil --trace $$t || exit 1; done
+	sh tools/verify_determinism.sh
 
-report: sil
-	mkdir -p reports
-	python3 tools/telemetry_report.py /tmp/nominal.bin > reports/telemetry_report.txt 2>&1
+emulate: host arm
+	python3 emulation/run.py
 
-check: test sil
+check: test sil emulate
 	python3 tools/check_budgets.py
-	clang-format --dry-run -Werror $$(find src include test sil -name "*.cpp" -o -name "*.hpp") || true
+	clang-format --dry-run -Werror $$(find src include test sil -name "*.cpp" -o -name "*.hpp")
 
 clean:
 	rm -rf build-host build-arm reports /tmp/nominal.bin /tmp/dropout.bin /tmp/corrupt.bin
@@ -37,10 +33,10 @@ format:
 help:
 	@echo "Targets:"
 	@echo "  make host       - Build SIL harness and tests"
-	@echo "  make arm        - Build ARM firmware (needs arm-none-eabi-gcc)"
+	@echo "  make arm        - Build ARM firmware (needs arm-none-eabi-gcc and newlib)"
 	@echo "  make test       - Run unit tests"
 	@echo "  make sil        - Run all traces through SIL"
-	@echo "  make report     - Generate telemetry reports"
-	@echo "  make check      - Run all checks (tests, SIL, budgets, format)"
+	@echo "  make emulate    - Run the firmware in Renode and compare it with the SIL"
+	@echo "  make check      - Run all checks (tests, SIL, emulation, budgets, format)"
 	@echo "  make format     - Auto-format all sources"
 	@echo "  make clean      - Remove all build artifacts"

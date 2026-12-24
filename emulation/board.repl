@@ -1,0 +1,13 @@
+// The Discovery board, with the clock speeds this firmware sets up.
+using "platforms/boards/stm32f4_discovery-kit.repl"
+
+nvic:
+    systickFrequency: 168000000
+
+// 168 million instructions per second. A real Cortex-M4 needs more than one cycle
+// for many instructions, so times measured here are too short.
+cpu:
+    PerformanceInMips: 168
+
+dwt: Miscellaneous.DWT @ sysbus 0xE0001000
+    frequency: 168000000

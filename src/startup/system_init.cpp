@@ -7,6 +7,13 @@
 using namespace stm32f407;
 
 extern "C" void SystemInit(void) {
+  /* The code is built for the FPU, which is off after reset: without this the
+   * first float instruction faults. */
+  reg32(0xE000ED88) |= (0xFu << 20);
+  asm volatile("dsb\n isb");
+  /* Vector table in flash, whatever the boot pins mapped to address 0 */
+  reg32(0xE000ED08) = 0x08000000;
+
   /* Enable HSE (external 8 MHz crystal) */
   volatile uint32_t &rcc_cr = reg32(RCC::BASE + 0x00);
   rcc_cr |= RCC::CR_HSEON;
@@ -27,6 +34,7 @@ extern "C" void SystemInit(void) {
    * = 336/7 = 48 MHz */
   volatile uint32_t &rcc_pllcfgr = reg32(RCC::BASE + 0x04);
   rcc_pllcfgr =
+      (rcc_pllcfgr & 0xF0BC8000u) |  /* keep the reserved bits */
       (4 & RCC::PLLCFGR_PLLM_MASK) | /* PLLM occupies bits [5:0] */
       (168 << RCC::PLLCFGR_PLLN_SHIFT) |
       (0 << RCC::PLLCFGR_PLLP_SHIFT) | /* PLLP = 2 (div by 2) is code 00 */
@@ -56,12 +64,11 @@ extern "C" void SystemInit(void) {
 
   /* Enable peripheral clocks needed for drivers */
   volatile uint32_t &rcc_ahb1enr = reg32(RCC::BASE + 0x30);
-  rcc_ahb1enr |=
-      RCC::AHB1ENR_GPIOA_EN | RCC::AHB1ENR_GPIOB_EN | RCC::AHB1ENR_GPIOC_EN;
+  rcc_ahb1enr |= RCC::AHB1ENR_GPIOA_EN | RCC::AHB1ENR_GPIOD_EN;
 
   volatile uint32_t &rcc_apb1enr = reg32(RCC::BASE + 0x40);
-  rcc_apb1enr |= RCC::APB1ENR_TIM2_EN | RCC::APB1ENR_CAN1_EN;
-
-  volatile uint32_t &rcc_apb2enr = reg32(RCC::BASE + 0x44);
-  rcc_apb2enr |= RCC::APB2ENR_USART1_EN | RCC::APB2ENR_SPI1_EN;
+  rcc_apb1enr |= RCC::APB1ENR_USART2_EN | RCC::APB1ENR_CAN1_EN;
+  /* read back: the clocks need two cycles to start */
+  const uint32_t enabled = rcc_apb1enr;
+  (void)enabled;
 }

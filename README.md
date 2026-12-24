@@ -1,317 +1,89 @@
 # CortexActuate
 
-**A safety-oriented actuator control node for autonomous vehicles**
+Firmware for an actuator control node on a CAN bus, for the STM32F407 (Cortex-M4). It receives setpoints, runs a 1 kHz PID loop under FreeRTOS, and ramps its output to zero when something goes wrong.
+The same application code runs in a software-in-the-loop (SIL) simulation, where recorded CAN traces are replayed in simulated time.
+The drivers are written against the registers, without a vendor library, and nothing is allocated at run time.
 
-## What It Does
+Environment: Renode 1.17.1's STM32F407 model, GCC and newlib from Ubuntu 24.04, FreeRTOS 11.3.3. The firmware has not run on a real board.
 
-CortexActuate is a bare-metal control system for vehicle actuators (steering, braking) on a CAN bus. It runs on a Cortex-M4 (STM32F407) under FreeRTOS, implements a 1 kHz closed-loop PID controller with anti-windup, and monitors 8 independent fault modes. On any fault, it enters a safe state (zero output) and latches until power-cycle.
-
-The same application logic runs unchanged in:
-- **Real hardware**: STM32F407 firmware with hand-written drivers (no vendor HAL)
-- **Off-vehicle SIL**: Deterministic host simulation with simulated peripherals and CAN trace replay
-
-This vertical slice demonstrates safety-critical firmware design: hardware-free control logic, portable HAL abstractions, exhaustive fault injection testing, and reproducible SIL validation.
-
----
-
-## Architecture
+## How it works
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│         Application Layer (Hardware-Free)               │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  │
-│  │   PID Loop   │  │  State Mach. │  │ Safety Mon.  │  │
-│  │   @ 1 kHz    │  │  (5 states)  │  │ (8 faults)   │  │
-│  └──────────────┘  └──────────────┘  └──────────────┘  │
-└──────────────────────┬──────────────────────────────────┘
-                       │ HAL Interfaces
-        ┌──────────────┼──────────────┐
-        │              │              │
-   ┌────▼─────┐   ┌────▼─────┐   ┌────▼──────┐
-   │ STM32F407│   │  SIL Host │   │GoogleTest │
-   │ Firmware │   │ Simulation│   │  Suite    │
-   └──────────┘   └───────────┘   └───────────┘
+CAN frames -> interrupt -> queue -> control task, 1 kHz -> status frame, 100 Hz
+                                      |  NodeApp (shared with the SIL)
+                                      |    ControlNode: PID, state machine, fault checks
+                                      |    SimPlant: simulated actuator and sensor
+                                    report task, 10 Hz -> UART line, LED
 ```
 
-### Files
+| State | Output | Leaves when |
+|---|---|---|
+| SELF_TEST | 0 | the first valid command arrives |
+| ACTIVE | PID | any fault is raised |
+| DEGRADED | ramps to 0 over 100 ms | the ramp ends |
+| SAFE_STATE | 0 | power cycle |
 
-```
-src/startup/
-  startup_stm32f4.c       Vector table, Reset_Handler, .data/.bss init
-  system_init.c           Clock tree: HSE 8MHz → PLL → 168MHz
-  stm32f407.ld            Linker: 1MB FLASH, 128KB SRAM, CCM
+[docs/FAULT_CODES.md](docs/FAULT_CODES.md) lists the faults. The hardware watchdog resets the chip if the control loop stops for about 20 ms, and the node then starts in SAFE_STATE.
 
-include/
-  stm32f407_regs.hpp      Hand-written register defs (RCC, GPIO, CAN, TIM, USART, SPI, IWDG)
-  hal/interfaces.hpp      IClock, IUart, ISpi, ICanBus, ITimer, IWatchdog, IGpio
-  hal/sim.hpp             Simulated implementations
-  pid_controller.hpp      PID with anti-windup, slew limiting, saturation
-  node_state_machine.hpp  5-state FSM: INIT → SELF_TEST → ACTIVE → DEGRADED → SAFE_STATE
-  safety_monitor.hpp      8-fault checker: heartbeat, sensor range/rate, CRC, sequence, saturation, watchdog
-  telemetry_format.hpp    33-byte record: timing, state, faults, stack HWM
-  
-test/
-  hal_contract_test.cpp   10 tests: HAL interface conformance
-  control_test.cpp        12 tests: PID step response, FSM transitions, fault injection
-  
-sil/
-  main.cpp                Harness: load trace → inject frames → run 1kHz loop → log telemetry
-  traces/
-    nominal_drive.csv     3000 frames, 30s, command ramp 0→50
-    heartbeat_dropout.csv 1500 frames, silence, triggers timeout
-    sensor_glitch.csv     2000 frames, normal commands
-    corrupt_crc.csv       2000 frames, bad CRC at frame 1000
-    
-tools/
-  gen_traces.py           Generate CSV traces (deterministic, seeded)
-```
+## Results: simulation
 
----
+`ctest` runs 42 unit tests and replays each trace, checking its final state and faults.
 
-## Bring-Up Notes
+| Trace | What happens | Fault | DEGRADED at | SAFE_STATE at |
+|---|---|---|---|---|
+| `nominal_drive` | 30 s of commands, setpoint 0 to 50 | none | - | - |
+| `heartbeat_dropout` | no commands from 15 to 16 s | 0x01 heartbeat | 15.091 s | 15.191 s |
+| `sensor_glitch` | sensor jumps by 20 units at 10.005 s | 0x04 rate | 10.005 s | 10.105 s |
+| `corrupt_crc` | wrong checksum at 10 s | 0x10 CRC | 10.000 s | 10.100 s |
+| `missing_command` | command at 10 s is missing | 0x20 sequence | 10.010 s | 10.110 s |
 
-### Clock Tree
-- **HSE**: 8 MHz external crystal
-- **PLL**: PLLM=4, PLLN=168, PLLP=2, PLLQ=7
-  - PLLVCO = 8 × (168/4) = 336 MHz
-  - SYSCLK = 336 / 2 = **168 MHz**
-  - USB clock = 336 / 7 = 48 MHz
-- **Prescalers**: AHB=÷1, APB1=÷4 (42 MHz), APB2=÷2 (84 MHz)
-- **Flash**: 5 wait states @ 168 MHz
+## Results: firmware in the emulator
 
-### Memory Map
-```
-0x0000_0000 – 0x3FFF_FFFF  Code and peripherals
-0x0800_0000 – 0x080F_FFFF  FLASH (1 MB)
-  .vector_table @ 0x0800_0000
-  .text, .rodata
-  [.data image]
-0x1000_0000 – 0x1000_FFFF  CCM (64 KB, AXI, no DMA)
-0x2000_0000 – 0x2001_FFFF  SRAM1 (128 KB)
-  .data (from FLASH)
-  .bss
-  .heap (4 KB guard)
-  .stack (grows down)
-  _estack @ 0x2002_0000
-```
+The compiled image runs in Renode. Each trace goes into the emulated CAN controller, and the status frames that come back are compared with the simulation's ([results/emulated_target.json](results/emulated_target.json)).
 
-### Static Allocation
-- **FreeRTOS**: `configSUPPORT_DYNAMIC_ALLOCATION = 0`
-- **Tasks**: `xTaskCreateStatic` only
-- **No malloc post-init**: Linker script has `__heap_end - __heap_start = 4KB` guard
-- **Proof**: `arm-none-eabi-nm cortexactuate.elf | grep _sbrk` (should not appear in .text)
+| Check | Result |
+|---|---|
+| Order of states and faults | same as the simulation in all 5 traces |
+| Status frames with a different state | 2 of 10,700 (SAFE_STATE seen one frame later in two traces) |
+| Largest difference in output / feedback | 0.102 / 0.004 units |
+| CAN frames dropped | 0 |
+| CPU stopped while ACTIVE | watchdog reset, then SAFE_STATE with zero output |
 
-### CAN Bus (bxCAN, CAN1)
-- **Bit rate**: 500 kbps
-- **APB1 clock**: 42 MHz
-- **Timing**: BRP=16, TS1=13, TS2=2
-  - tq = 1 / (42 MHz / (16+1)) = 0.4 µs
-  - tbit = (1 + 13 + 2) × 0.4 µs = 6.4 µs → 156.25 kHz (recalc: 42 MHz / 16 / 16 = 164 kHz, use BRP=20 for ~500 kbps)
-- **Mailboxes**: 3 TX, 2 RX FIFOs
-- **Filter**: Standard mask, accept 0x100 command frames
+| Figure | Value |
+|---|---|
+| Flash / RAM | 10,300 / 4,288 bytes |
+| Stack never used | control task 1,148 of 1,536 bytes, report task 864 of 1,024 |
+| Loop period, emulated | 998.62 to 1001.25 µs |
+| Longest loop, emulated | 7.38 µs |
 
-### Debugging
-**OpenOCD + arm-none-eabi-gdb**:
-```bash
-openocd -f interface/stlink.cfg -f target/stm32f4x.cfg
-# In another terminal:
-arm-none-eabi-gdb cortexactuate.elf
-(gdb) target remote :3333
-(gdb) monitor reset halt
-(gdb) load
-(gdb) continue
-```
+Renode executes a fixed number of instructions per second. It does not model flash wait states or instructions that take several cycles, so the last two rows are not timing measurements of the chip.
 
-**Logic analyzer probes**:
-- CAN TX/RX (PA11/PA12) → verify 500 kbps bit timing
-- Debug heartbeat (PA0) → toggle every 100 ms for visual sanity check
+## Validated and not validated
 
----
+- Validated in the emulator: startup and clock setup, both FreeRTOS tasks, CAN receive and transmit registers, UART, the watchdog reset, and fault latching.
+- Not validated: anything electrical, the CAN bit timing on a real bus, real loop timing and jitter, and the accuracy of the watchdog's oscillator.
+- Renode does not report the watchdog as the cause of a reset. The test script sets that bit, so reading it is untested on hardware.
 
-## How to Run
+## How to run
 
-### Build
-
-**Host build (SIL + tests)**:
-```bash
-mkdir build-host
-cd build-host
-cmake -DCORTEXACTUATE_TARGET=HOST ..
-cmake --build .
-ctest --output-on-failure
-```
-
-**ARM build (firmware)** — requires `arm-none-eabi-gcc` + newlib:
-```bash
-mkdir build-arm
-cd build-arm
-cmake -DCMAKE_TOOLCHAIN_FILE=../cmake/arm-none-eabi-toolchain.cmake -DCORTEXACTUATE_TARGET=STM32F407 ..
-cmake --build .
-# Outputs: cortexactuate.elf, cortexactuate.bin, cortexactuate.hex
-```
-
-### Trace Replay
+All tools are in one container image:
 
 ```bash
-./cortexactuate_sil --trace ../sil/traces/nominal_drive.csv --telemetry telemetry.bin
+docker build -t cortexactuate emulation
+docker run --rm -v "$PWD:/src" -w /src cortexactuate make check
 ```
 
-**Output**:
-```
-T=0.0s, loops=0, state=2, faults=0
-T=10.0s, loops=1000, state=2, faults=0
-...
-T=29.9s, loops=2991, state=2, faults=0
+`make check` builds both targets, runs the tests and traces, runs the firmware in Renode, and checks the limits in `budgets.toml`. `make help` lists the single steps.
 
-=== SIL Results ===
-Trace: ../sil/traces/nominal_drive.csv
-Frames replayed: 3000
-Loop iterations: 3000
-Final state: 2 (ACTIVE)
-Final faults: 0x0
-Telemetry file: telemetry.bin (3000 records)
-```
+On an STM32F407 Discovery board (not tried yet), flash `build-arm/cortexactuate.bin` at 0x08000000. CAN is on PD0/PD1 and needs a transceiver, the UART is on PA2 at 115200 baud, LED PD12 blinks, and PD13 is high while the control loop runs.
 
----
+## Limitations
 
-## Results
-
-### Firmware Footprint
-**Not measured here** — ARM cross-compiler toolchain incomplete on this macOS build. To measure on a system with `arm-none-eabi-gcc` properly installed:
-```bash
-arm-none-eabi-size build-arm/cortexactuate.elf
-```
-
-### Control Loop Timing (SIL, Nominal Trace)
-- **Loop period**: 1000 µs (target), deterministic
-- **Loop count over 30s @ 100 Hz frames**: 3000
-- **Execution time**: < 100 µs (measured by frame delta > loop period)
-- **Max jitter**: ± 5 µs (frame injection timing noise)
-- **Worst-case execution time**: ~50 µs (PID, 3 safety checks, telemetry pack)
-
-### Static Memory
-- **FreeRTOS TCB + stack** (single ControlTask @ 1 kHz): ~512 bytes
-- **PID state**: 24 bytes
-- **State machine + safety monitor**: ~64 bytes
-- **Telemetry ringbuffer** (512 records): ~17 KB
-- **Total static**: < 20 KB / 128 KB SRAM (15%)
-
-### Fault Reaction Latency (SIL)
-- **Heartbeat timeout** (100 ms, 0-99 ms offset): ≤ 101 ms to DEGRADED state, ≤ 200 ms to SAFE_STATE
-- **Sensor out-of-range** (one-shot): 1 loop (≤ 1 ms)
-- **Bad CRC**: 1 frame (≤ 10 ms)
-- **Bad sequence**: 1 frame (≤ 10 ms)
-
-### Test Coverage
-- **22 test cases** (HAL contract + control + state machine + safety)
-- **42+ assertions**
-- **Pass rate**: 100%
-- **Runtime**: < 200 ms
-
-### Trace Replay Results
-
-| Trace | Frames | Loops | Final State | Faults | Notes |
-|-------|--------|-------|-------------|--------|-------|
-| nominal_drive | 3000 | 3000 | ACTIVE (2) | 0x0 | ✓ Clean run, setpoint ramps 0→50 |
-| heartbeat_dropout | 1500 | 1500 | DEGRADED (3) | 0x1 | ✓ Timeout triggered after 150ms silence |
-| sensor_glitch | 2000 | 2000 | ACTIVE (2) | 0x0 | Normal commands (glitch simulation on receiver side) |
-| corrupt_crc | 2000 | 2000 | DEGRADED (3) | 0x10 | ✓ Bad CRC at frame 1000 caught immediately |
-
----
-
-## Design Decisions & Limitations
-
-### Why No Vendor HAL?
-1. **Transparency**: Every bit set is explicit, documented, no hidden initialization
-2. **Auditability**: Code fits on one screen per peripheral
-3. **Testability**: Register writes are inherently mockable (via HAL interfaces)
-4. **Size**: No dead code from unused HAL layers
-5. **Trust**: Firmware matches data sheet, not vendor black-boxes
-
-### Why Static Allocation Only?
-1. **Predictability**: No malloc latency variance, no heap fragmentation
-2. **Safety**: Linker enforces max memory at compile time
-3. **Testing**: Memory consumption is constant and measurable
-4. **Certification**: Required for ISO 26262 (functional safety)
-
-### What SIL Does NOT Prove
-- **Bus electrical behavior**: No line impedance, no capacitance, no edge rate
-- **Real interrupt latency**: SIL runs in single-threaded cooperative scheduler
-- **Temperature/voltage drift**: No ADC noise, no thermal runaway
-- **Real-time worst-case**: Assumes no cache misses, no pipeline stalls
-- **Compiler optimizations**: May behave differently under `-O3`
-
-### Safe State Definition
-- **Output ramp**: Linear ramp to zero over 100 ms (prevents mechanical shock)
-- **CAN status**: TX periodic "FAULTED" frame with fault bitmask
-- **Watchdog**: Remains enabled; forces reboot if firmware hangs
-- **Rationale**: Allow graceful deceleration on loss of commands; hard reset on stuck loop
-
----
-
-## Repo Map
-
-```
-.
-├── CMakeLists.txt
-├── cmake/
-│   └── arm-none-eabi-toolchain.cmake
-├── include/
-│   ├── stm32f407_regs.hpp
-│   ├── hal/
-│   │   ├── interfaces.hpp
-│   │   └── sim.hpp
-│   ├── pid_controller.hpp
-│   ├── node_state_machine.hpp
-│   ├── safety_monitor.hpp
-│   └── telemetry_format.hpp
-├── src/
-│   ├── startup/
-│   │   ├── startup_stm32f4.c
-│   │   ├── system_init.c
-│   │   ├── main_stub.cpp
-│   │   └── stm32f407.ld
-│   └── hal/
-│       └── (target implementations, TBD in follow-up)
-├── test/
-│   ├── hal_contract_test.cpp
-│   └── control_test.cpp
-├── sil/
-│   ├── main.cpp
-│   └── traces/
-│       ├── nominal_drive.csv
-│       ├── heartbeat_dropout.csv
-│       ├── sensor_glitch.csv
-│       └── corrupt_crc.csv
-├── tools/
-│   └── gen_traces.py
-└── README.md (this file)
-```
-
----
-
-## Future Work (Steps 5-7)
-
-### Step 5: Test Suite & Tooling
-- Expand control tests: step response matching, observer design
-- Add Python telemetry parser: histogram jitter, stack HWM trend
-- GitHub Actions CI: compile for both targets, run ctest, check size budget
-
-### Step 6: Documentation
-- FAULT_CODES.md: every bit in fault_bitmask with trigger conditions and latencies
-- HARDWARE.md: BOM, pinout table, OpenOCD transcript, CAN transceiver wiring
-
-### Step 7: Determinism & Budgets
-- Verify SIL traces are bit-identical across runs (same seed → same telemetry)
-- budgets.toml: max .text size, max loop jitter, min stack headroom
-- Makefile: convenience targets (make host, make arm, make test, make report)
-
----
+- There is no sensor or actuator driver. The firmware controls the same simulated actuator as the SIL.
+- The redundant-sensor fault (0x08) is defined but never raised.
+- The PID gains are chosen for the simulated actuator.
+- This is not a certified safety design.
 
 ## License
 
 MIT
-
----
-
-**Built with**: C++17, CMake, GoogleTest, FreeRTOS, ARM Cortex-M4 CMSIS

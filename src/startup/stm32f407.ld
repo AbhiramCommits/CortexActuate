@@ -16,7 +16,16 @@ SECTIONS
         *(.text*)
         *(.rodata*)
         . = ALIGN(4);
+        __init_array_start = .;
+        KEEP(*(SORT(.init_array.*)))
+        KEEP(*(.init_array))
+        __init_array_end = .;
         _etext = .;
+    } > FLASH
+
+    .ARM.exidx :
+    {
+        *(.ARM.exidx*)
     } > FLASH
 
     .data :
@@ -45,19 +54,10 @@ SECTIONS
         _eccm = .;
     } > CCM
 
-    /* Heap and stack */
-    .heap (NOLOAD) :
-    {
-        PROVIDE(__heap_start = .);
-        . = . + 4K;
-        PROVIDE(__heap_end = .);
-    } > SRAM
-
-    .stack (NOLOAD) :
-    {
-        . = ALIGN(8);
-        _estack = .;
-    } > SRAM
+    /* Startup and interrupt stack, growing down from the end of SRAM. Tasks have
+     * their own static stacks. There is no heap. */
+    _estack = ORIGIN(SRAM) + LENGTH(SRAM);
+    ASSERT(_ebss + 4K <= _estack, "less than 4 KB left for the interrupt stack")
 }
 
 ENTRY(Reset_Handler)
